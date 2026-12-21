@@ -1,0 +1,159 @@
+{
+  "entities": {
+    "SharedTemplate": {
+      "title": "SharedTemplate",
+      "description": "Publicly shareable TwibbonCeria template layout saved online without login. Immutable after creation so shared links stay permanent.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique URL-safe template share code used in ?t=<id>."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display title of the event or Twibbon template."
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["3:4", "1:1", "9:16"],
+          "description": "Canvas aspect ratio preset."
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Base built-in template identifier."
+        },
+        "photoFilter": {
+          "type": "string",
+          "enum": ["none", "bright", "warm", "vivid", "soft"],
+          "description": "Selected photo color mood filter."
+        },
+        "photoMode": {
+          "type": "string",
+          "enum": ["shape", "background"],
+          "description": "Photo placement mode inside shape cutout or full background."
+        },
+        "photoShape": {
+          "type": "string",
+          "enum": ["circle", "arch", "star8", "cloud", "heart", "rounded"],
+          "description": "Shape cutout used when photoMode is shape."
+        },
+        "photoTransform": {
+          "type": "object",
+          "description": "Saved default photo pan, scale, and rotation values."
+        },
+        "textSlots": {
+          "type": "array",
+          "description": "Exactly two TextSlot configurations including Art-Word styles, colors, curves, rotation, and depth."
+        },
+        "stickers": {
+          "type": "array",
+          "description": "Bounded list (max 30) of positioned sticker items."
+        },
+        "customFrame": {
+          "type": "object",
+          "description": "Custom frame config (mode, paletteId, ringThickness, showDots, overlayOpacity, shapeScale, shapeYOffset, importedFrameName, hasCustomImage, hasSharedPhoto)."
+        },
+        "shareMessage": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 280,
+          "description": "Optional Indonesian invitation caption used when sharing to WhatsApp."
+        },
+        "thumbnailData": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 65000,
+          "description": "Compact JPEG/WebP preview thumbnail data URL for the online gallery."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp validated against request.time."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp validated against request.time."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "aspectRatio",
+        "templateId",
+        "photoFilter",
+        "photoMode",
+        "photoShape",
+        "photoTransform",
+        "textSlots",
+        "stickers",
+        "customFrame",
+        "shareMessage",
+        "thumbnailData",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TemplateAsset": {
+      "title": "TemplateAsset",
+      "description": "Separated compact image asset (custom PNG frame or optional shared photo) linked to a SharedTemplate document to keep list queries fast.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 72,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Asset document ID matching <templateShareId>_frame or <templateShareId>_photo."
+        },
+        "templateId": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent shared template ID."
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["frame", "photo"],
+          "description": "Type of image asset stored."
+        },
+        "dataUrl": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 550000,
+          "pattern": "^data:image/(png|jpeg|webp);base64,",
+          "description": "Compressed image data URL capped well below Firestore 1 MiB limit."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp validated against request.time."
+        }
+      },
+      "required": ["id", "templateId", "kind", "dataUrl", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/shared_templates/{templateShareId}": {
+      "schema": {
+        "$ref": "#/entities/SharedTemplate"
+      },
+      "description": "Public immutable Twibbon template shares accessible via unique ?t=<templateShareId> links without login."
+    },
+    "/shared_template_assets/{assetId}": {
+      "schema": {
+        "$ref": "#/entities/TemplateAsset"
+      },
+      "description": "Optional compressed custom PNG frames and shared sample photos linked to a SharedTemplate."
+    }
+  }
+}

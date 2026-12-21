@@ -1,0 +1,6 @@
+{
+  "name": "BingkaiCeria",
+  "description": "BingkaiCeria — pembuat bingkai foto & twibbon anak muslim ceria bernuansa lembut. Buat mudah dari HP, bagikan lewat link unik privat tanpa login.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": []
+}

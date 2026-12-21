@@ -1,0 +1,134 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidShortId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 64 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAssetId(id) {
+      return id is string && id.size() >= 6 && id.size() <= 72 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isHex(c) {
+      return c is string && c.matches('^#[0-9a-fA-F]{3,8}$');
+    }
+
+    function isValidImagePrefix(url) {
+      return url is string && url.size() >= 24 &&
+        url[0:23].matches('^data:image/(png|jpeg|webp);base64,.*');
+    }
+
+    function isValidTextSlot(slot, expectedId) {
+      return slot is map &&
+        slot.keys().hasOnly([
+          'id', 'label', 'visible', 'text', 'fontId', 'size',
+          'color', 'accentColor', 'rimColor', 'stylePreset', 'x', 'y', 'bold',
+          'rotation', 'letterSpacing', 'curve', 'depth', 'showDecor', 'letterColors'
+        ]) &&
+        slot.id == expectedId &&
+        slot.label is string && slot.label.size() <= 40 &&
+        slot.visible is bool &&
+        slot.text is string && slot.text.size() <= 60 &&
+        slot.fontId in ['fredoka', 'titan', 'luckiest', 'baloo', 'nunito', 'quicksand', 'pacifico', 'chewy'] &&
+        slot['size'] is number && slot['size'] >= 16 && slot['size'] <= 140 &&
+        isHex(slot.color) &&
+        isHex(slot.accentColor) &&
+        isHex(slot.get('rimColor', '#FFFFFF')) &&
+        slot.stylePreset in [
+          'clean', 'outline', 'shadow', 'ribbon', 'badge',
+          'bubble-retro', 'munch-ribbon', 'super-3d', 'playful-cloud',
+          'picnic-cutout', 'killside-3d', 'dot-splash', 'paper-cut'
+        ] &&
+        slot.x is number && slot.x >= 0 && slot.x <= 1 &&
+        slot.y is number && slot.y >= 0 && slot.y <= 1 &&
+        slot.bold is bool &&
+        slot.get('rotation', 0) is number &&
+        slot.get('letterSpacing', 0) is number &&
+        slot.get('curve', 0) is number &&
+        slot.get('depth', 0) is number &&
+        slot.get('showDecor', false) is bool &&
+        slot.get('letterColors', []) is list &&
+        slot.get('letterColors', []).size() <= 8;
+    }
+
+    function isValidSharedTemplate(data, templateShareId) {
+      return data.keys().hasOnly([
+          'id', 'title', 'aspectRatio', 'templateId', 'photoFilter', 'photoMode',
+          'photoShape', 'photoTransform', 'textSlots', 'stickers', 'customFrame',
+          'shareMessage', 'thumbnailData', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id == templateShareId &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 60 &&
+        data.aspectRatio in ['3:4', '1:1', '9:16'] &&
+        data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 64 &&
+        data.photoFilter in ['none', 'bright', 'warm', 'vivid', 'soft'] &&
+        data.photoMode in ['shape', 'background'] &&
+        data.photoShape in ['circle', 'arch', 'star8', 'cloud', 'heart', 'rounded'] &&
+        data.photoTransform is map &&
+        data.photoTransform.keys().hasOnly(['x', 'y', 'scale', 'rotation']) &&
+        data.photoTransform.x is number && data.photoTransform.y is number &&
+        data.photoTransform.scale is number && data.photoTransform.rotation is number &&
+        data.textSlots is list && data.textSlots.size() == 2 &&
+        isValidTextSlot(data.textSlots[0], 'primary') &&
+        isValidTextSlot(data.textSlots[1], 'secondary') &&
+        data.stickers is list && data.stickers.size() <= 30 &&
+        (data.stickers.size() == 0 || (
+          data.stickers[0] is map &&
+          data.stickers[0].keys().hasOnly(['uid', 'stickerId', 'x', 'y', 'scale', 'rotation']) &&
+          data.stickers[0].stickerId is string
+        )) &&
+        data.customFrame is map &&
+        data.customFrame.keys().hasOnly([
+          'mode', 'importedFrameName', 'paletteId', 'ringThickness', 'showDots',
+          'overlayOpacity', 'shapeScale', 'shapeYOffset',
+          'hasCustomImage', 'hasSharedPhoto'
+        ]) &&
+        data.customFrame.mode in ['template', 'paint', 'imported'] &&
+        data.customFrame.hasCustomImage is bool &&
+        data.customFrame.hasSharedPhoto is bool &&
+        data.shareMessage is string && data.shareMessage.size() <= 280 &&
+        data.thumbnailData is string && data.thumbnailData.size() <= 65000 &&
+        (data.thumbnailData.size() == 0 || isValidImagePrefix(data.thumbnailData)) &&
+        data.createdAt == request.time &&
+        data.updatedAt == request.time;
+    }
+
+    function isValidTemplateAsset(data, assetId) {
+      return data.keys().hasOnly(['id', 'templateId', 'kind', 'dataUrl', 'createdAt']) &&
+        data.id == assetId &&
+        isValidShortId(data.templateId) &&
+        data.kind in ['frame', 'photo'] &&
+        data.dataUrl is string &&
+        data.dataUrl.size() <= 550000 &&
+        isValidImagePrefix(data.dataUrl) &&
+        data.createdAt == request.time;
+    }
+
+    // Link-only Twibbon templates (no login required, no public listing, immutable after create)
+    match /shared_templates/{templateShareId} {
+      allow get: if isValidShortId(templateShareId);
+      allow list: if false;
+      allow create: if isValidShortId(templateShareId) &&
+        isValidSharedTemplate(request.resource.data, templateShareId);
+      allow update, delete: if false;
+    }
+
+    // Separated compressed image assets linked to a shared template (no listing)
+    match /shared_template_assets/{assetId} {
+      allow get: if isValidAssetId(assetId);
+      allow list: if false;
+      allow create: if isValidAssetId(assetId) &&
+        isValidTemplateAsset(request.resource.data, assetId) &&
+        existsAfter(/databases/$(database)/documents/shared_templates/$(request.resource.data.templateId));
+      allow update, delete: if false;
+    }
+  }
+}
