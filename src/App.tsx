@@ -56,6 +56,7 @@ import {
   type DesignSubTab,
   getAllowedSteps,
   resolvePhotoModeForFrame,
+  resolveSheetSnapAfterDrag,
   type StudioStepId,
 } from './utils/flowRules';
 import { testConnection } from './firebase';
@@ -312,6 +313,113 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
   const suppressDirtyRef = useRef(false);
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const sheetDragRef = useRef<{
+    active: boolean;
+    pointerId: number | null;
+    startY: number;
+    startTime: number;
+    lastY: number;
+    lastTime: number;
+    deltaY: number;
+    startSize: SheetSize;
+  }>({
+    active: false,
+    pointerId: null,
+    startY: 0,
+    startTime: 0,
+    lastY: 0,
+    lastTime: 0,
+    deltaY: 0,
+    startSize: 'medium',
+  });
+
+  const handleSheetPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      const sheetEl = sheetRef.current;
+      if (!sheetEl) return;
+
+      const now = performance.now();
+      sheetDragRef.current = {
+        active: true,
+        pointerId: e.pointerId,
+        startY: e.clientY,
+        startTime: now,
+        lastY: e.clientY,
+        lastTime: now,
+        deltaY: 0,
+        startSize: sheetSize,
+      };
+      // Disable entry animation (forwards fill) & CSS transitions so drag tracks finger 1:1
+      sheetEl.style.animation = 'none';
+      sheetEl.style.transition = 'none';
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+    },
+    [sheetSize]
+  );
+
+  const handleSheetPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sheetDragRef.current;
+    if (!drag.active || drag.pointerId !== e.pointerId) return;
+    const sheetEl = sheetRef.current;
+    if (!sheetEl) return;
+
+    const dy = e.clientY - drag.startY;
+    const now = performance.now();
+    drag.deltaY = dy;
+    drag.lastY = e.clientY;
+    drag.lastTime = now;
+
+    if (dy >= 0) {
+      sheetEl.style.transform = `translateY(${dy}px)`;
+    } else {
+      // Gentle upward pull feedback toward expanding to large
+      const pull = Math.max(-44, dy * 0.35);
+      sheetEl.style.transform = `translateY(${pull}px)`;
+    }
+  }, []);
+
+  const finishSheetDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = sheetDragRef.current;
+    if (!drag.active || drag.pointerId !== e.pointerId) return;
+
+    const sheetEl = sheetRef.current;
+    const now = performance.now();
+    const totalDeltaY = drag.deltaY;
+    const totalDt = Math.max(16, now - drag.startTime);
+    const velocityY = totalDeltaY / totalDt;
+    const startSize = drag.startSize;
+
+    drag.active = false;
+    drag.pointerId = null;
+    drag.deltaY = 0;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+
+    if (sheetEl) {
+      sheetEl.style.transition = '';
+      sheetEl.style.transform = '';
+    }
+
+    // Short tap on grabber line toggles medium <-> large
+    if (Math.abs(totalDeltaY) < 8) {
+      setSheetSize((s) => (s === 'large' ? 'medium' : 'large'));
+      return;
+    }
+
+    setSheetSize(resolveSheetSnapAfterDrag(startSize, totalDeltaY, velocityY));
+  }, []);
 
   const allowedSteps = useMemo(() => getAllowedSteps(isViewerMode), [isViewerMode]);
   const currentStepIndex = Math.max(0, allowedSteps.indexOf(studioStep));
@@ -1139,59 +1247,93 @@ export default function App() {
         {/* Partial / Medium-to-Large Sheet anchored above Bottom Step Bar */}
         {sheetSize !== 'collapsed' && (
           <section
+            ref={sheetRef}
+            data-testid="mobile-editor-sheet"
+            data-sheet-size={sheetSize}
             aria-label={`Panel ${currentStepMeta.shortLabel}`}
-            className={`fixed left-0 right-0 bottom-[66px] z-25 rounded-t-[26px] bg-paper border-t-2 border-x-2 border-wheat shadow-[0_-6px_0_rgba(47,39,56,0.06)] flex flex-col transition-all duration-200 ease-out animate-sheet-up ${
+            className={`fixed left-0 right-0 bottom-[66px] z-25 rounded-t-[26px] bg-paper border-t-2 border-x-2 border-wheat shadow-[0_-6px_0_rgba(47,39,56,0.06)] flex flex-col transition-all duration-200 ease-out animate-sheet-up will-change-transform ${
               sheetSize === 'large' ? 'h-[74vh] max-h-[calc(100dvh-132px)]' : 'h-[48vh] max-h-[52vh]'
             }`}
           >
             {/* Sheet Drag/Resize Handle Bar */}
-            <div className="shrink-0 px-3.5 pt-2 pb-2 border-b-2 border-linen flex flex-col gap-1.5">
-              <div className="flex items-center justify-center">
-                <button
-                  type="button"
-                  aria-label={sheetSize === 'large' ? 'Perkecil panel ke sedang' : 'Perbesar panel'}
-                  onClick={() => setSheetSize((s) => (s === 'large' ? 'medium' : 'large'))}
-                  className="w-12 h-1.5 rounded-full bg-wheat hover:bg-ink-muted transition-colors"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="font-display text-sm font-bold text-ink truncate">
-                    {isViewerMode && currentStepMeta.viewerTitle
-                      ? currentStepMeta.viewerTitle
-                      : currentStepMeta.title}
-                  </h2>
-                  <p className="text-[11px] text-ink-soft truncate">
-                    {isViewerMode && currentStepMeta.viewerSubtitle
-                      ? currentStepMeta.viewerSubtitle
-                      : currentStepMeta.subtitle}
-                  </p>
+            <div className="shrink-0 px-3.5 pt-1 pb-2 border-b-2 border-linen flex flex-col gap-1">
+              <div
+                onPointerDown={handleSheetPointerDown}
+                onPointerMove={handleSheetPointerMove}
+                onPointerUp={finishSheetDrag}
+                onPointerCancel={finishSheetDrag}
+                className="touch-none select-none cursor-grab active:cursor-grabbing -mx-3.5 px-3.5 pt-1 flex flex-col gap-0.5"
+              >
+                <div
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Geser ke bawah untuk mengecilkan panel"
+                  aria-orientation="vertical"
+                  aria-valuemin={0}
+                  aria-valuemax={2}
+                  aria-valuenow={sheetSize === 'large' ? 2 : 1}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown' || e.key === 'Escape') {
+                      setSheetSize((s) => (s === 'large' ? 'medium' : 'collapsed'));
+                    } else if (e.key === 'ArrowUp' || e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSheetSize((s) => (s === 'large' ? 'medium' : 'large'));
+                    }
+                  }}
+                  className="flex items-center justify-center py-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-600 rounded-full"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-14 h-1.5 rounded-full bg-ink/25 transition-colors"
+                  />
                 </div>
 
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    aria-label={sheetSize === 'large' ? 'Ukuran sedang' : 'Perbesar panel'}
-                    title={sheetSize === 'large' ? 'Ukuran sedang' : 'Perbesar panel'}
-                    onClick={() => setSheetSize((s) => (s === 'large' ? 'medium' : 'large'))}
-                    className="w-8 h-8 rounded-lg bg-sand text-ink-soft hover:text-ink inline-flex items-center justify-center transition-colors"
-                  >
-                    {sheetSize === 'large' ? (
-                      <Minimize2 className="w-3.5 h-3.5" />
-                    ) : (
-                      <Maximize2 className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Lihat kanvas penuh"
-                    title="Lihat kanvas penuh"
-                    onClick={() => setSheetSize('collapsed')}
-                    className="w-8 h-8 rounded-lg bg-sand text-ink-soft hover:text-ink inline-flex items-center justify-center transition-colors"
-                  >
-                    <ChevronDown className="w-4 h-4" />
-                  </button>
+                <div className="flex items-center justify-between gap-2 pb-0.5">
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm font-extrabold text-ink truncate">
+                      {isViewerMode && currentStepMeta.viewerTitle
+                        ? currentStepMeta.viewerTitle
+                        : currentStepMeta.title}
+                    </h2>
+                    <p className="text-[11px] text-ink-soft truncate">
+                      {isViewerMode && currentStepMeta.viewerSubtitle
+                        ? currentStepMeta.viewerSubtitle
+                        : currentStepMeta.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={sheetSize === 'large' ? 'Ukuran sedang' : 'Perbesar panel'}
+                      title={sheetSize === 'large' ? 'Ukuran sedang' : 'Perbesar panel'}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSheetSize((s) => (s === 'large' ? 'medium' : 'large'));
+                      }}
+                      className="w-8 h-8 rounded-lg bg-sand text-ink-soft hover:text-ink inline-flex items-center justify-center transition-colors"
+                    >
+                      {sheetSize === 'large' ? (
+                        <Minimize2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <Maximize2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Lihat kanvas penuh"
+                      title="Lihat kanvas penuh"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSheetSize('collapsed');
+                      }}
+                      className="w-8 h-8 rounded-lg bg-sand text-ink-soft hover:text-ink inline-flex items-center justify-center transition-colors"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               </div>
 

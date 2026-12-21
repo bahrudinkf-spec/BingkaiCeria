@@ -4,6 +4,7 @@ import {
   canEditDesignElements,
   getAllowedSteps,
   resolvePhotoModeForFrame,
+  resolveSheetSnapAfterDrag,
   shouldShowShapeControls,
 } from './flowRules.ts';
 
@@ -27,5 +28,26 @@ describe('flowRules', () => {
     assert.deepEqual(getAllowedSteps(true), ['foto', 'selesai']);
     assert.equal(canEditDesignElements(false), true);
     assert.equal(canEditDesignElements(true), false);
+  });
+
+  it('resolves mobile sheet snap states for slow drags and fast flicks', () => {
+    // Medium sheet
+    assert.equal(resolveSheetSnapAfterDrag('medium', 90, 0.1), 'collapsed');
+    assert.equal(resolveSheetSnapAfterDrag('medium', 30, 0.8), 'collapsed');
+    assert.equal(resolveSheetSnapAfterDrag('medium', -80, -0.1), 'large');
+    assert.equal(resolveSheetSnapAfterDrag('medium', -25, -0.7), 'large');
+    assert.equal(resolveSheetSnapAfterDrag('medium', 20, 0.05), 'medium');
+
+    // Large sheet
+    assert.equal(resolveSheetSnapAfterDrag('large', 80, 0.1), 'medium');
+    assert.equal(resolveSheetSnapAfterDrag('large', 220, 0.1), 'collapsed');
+    assert.equal(resolveSheetSnapAfterDrag('large', 30, 0.7), 'medium');
+    assert.equal(resolveSheetSnapAfterDrag('large', 230, 0.9), 'collapsed');
+    assert.equal(resolveSheetSnapAfterDrag('large', 15, 0.02), 'large');
+
+    // Collapsed sheet
+    assert.equal(resolveSheetSnapAfterDrag('collapsed', -60, -0.1), 'medium');
+    assert.equal(resolveSheetSnapAfterDrag('collapsed', -24, -0.7), 'medium');
+    assert.equal(resolveSheetSnapAfterDrag('collapsed', -15, -0.05), 'collapsed');
   });
 });
