@@ -50,32 +50,34 @@ export function resolveSheetSnapAfterDrag(
   velocityY: number
 ): SheetSnapState {
   // Fast downward flick
-  if (velocityY > 0.45 && deltaY > 18) {
-    if (startSize === 'large' && deltaY > 200) return 'collapsed';
+  if (velocityY > 0.35 && deltaY > 16) {
+    if (startSize === 'large' && deltaY > 180) return 'collapsed';
     if (startSize === 'large') return 'medium';
     return 'collapsed';
   }
 
   // Fast upward flick
-  if (velocityY < -0.45 && deltaY < -18) {
+  if (velocityY < -0.35 && deltaY < -16) {
+    if (startSize === 'collapsed' && deltaY < -120) return 'large';
     if (startSize === 'collapsed') return 'medium';
     return 'large';
   }
 
   // Slow drag by distance threshold
   if (startSize === 'large') {
-    if (deltaY > 190) return 'collapsed';
-    if (deltaY > 55) return 'medium';
+    if (deltaY > 175) return 'collapsed';
+    if (deltaY > 45) return 'medium';
     return 'large';
   }
 
   if (startSize === 'medium') {
-    if (deltaY > 65) return 'collapsed';
-    if (deltaY < -55) return 'large';
+    if (deltaY > 55) return 'collapsed';
+    if (deltaY < -45) return 'large';
     return 'medium';
   }
 
   // collapsed
-  if (deltaY < -45) return 'medium';
+  if (deltaY < -150) return 'large';
+  if (deltaY < -35) return 'medium';
   return 'collapsed';
 }

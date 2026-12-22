@@ -48,6 +48,7 @@ describe('flowRules', () => {
     // Collapsed sheet
     assert.equal(resolveSheetSnapAfterDrag('collapsed', -60, -0.1), 'medium');
     assert.equal(resolveSheetSnapAfterDrag('collapsed', -24, -0.7), 'medium');
+    assert.equal(resolveSheetSnapAfterDrag('collapsed', -160, -0.8), 'large');
     assert.equal(resolveSheetSnapAfterDrag('collapsed', -15, -0.05), 'collapsed');
   });
 });

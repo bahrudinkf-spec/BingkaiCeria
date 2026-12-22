@@ -314,112 +314,211 @@ export default function App() {
   const suppressDirtyRef = useRef(false);
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
-  const sheetDragRef = useRef<{
-    active: boolean;
-    pointerId: number | null;
-    startY: number;
-    startTime: number;
-    lastY: number;
-    lastTime: number;
-    deltaY: number;
-    startSize: SheetSize;
-  }>({
-    active: false,
-    pointerId: null,
-    startY: 0,
-    startTime: 0,
-    lastY: 0,
-    lastTime: 0,
-    deltaY: 0,
-    startSize: 'medium',
-  });
+  const sheetHandleRef = useRef<HTMLDivElement | null>(null);
+  const reopenPillRef = useRef<HTMLDivElement | null>(null);
+  const sheetSizeRef = useRef<SheetSize>(sheetSize);
+  sheetSizeRef.current = sheetSize;
 
-  const handleSheetPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.button !== 0 && e.pointerType === 'mouse') return;
+  // Bind native non-passive touch listeners + window mouse listeners on the mobile sheet grabber zone.
+  // Native touchmove with { passive: false } is required so iOS Safari does not hijack vertical swipes
+  // for page bounce/scroll. Live height tracking lets the sheet visibly grow/shrink across all 3 stops.
+  useEffect(() => {
+    const handleEl = sheetHandleRef.current;
+    if (!handleEl || sheetSize === 'collapsed') return;
+
+    let active = false;
+    let mode: 'touch' | 'mouse' | null = null;
+    let startY = 0;
+    let startHeight = 0;
+    let deltaY = 0;
+    let startSize: SheetSize = 'medium';
+    let samples: { y: number; t: number }[] = [];
+
+    const recordSample = (y: number) => {
+      const now = performance.now();
+      samples.push({ y, t: now });
+      const cutoff = now - 110;
+      while (samples.length > 2 && samples[0].t < cutoff) {
+        samples.shift();
+      }
+    };
+
+    const computeVelocityY = () => {
+      if (samples.length < 2) return 0;
+      const first = samples[0];
+      const last = samples[samples.length - 1];
+      const dt = Math.max(12, last.t - first.t);
+      return (last.y - first.y) / dt;
+    };
+
+    const startDrag = (clientY: number, kind: 'touch' | 'mouse') => {
       const sheetEl = sheetRef.current;
       if (!sheetEl) return;
+      active = true;
+      mode = kind;
+      startY = clientY;
+      deltaY = 0;
+      startSize = sheetSizeRef.current;
+      startHeight = sheetEl.getBoundingClientRect().height;
+      samples = [];
+      recordSample(clientY);
 
-      const now = performance.now();
-      sheetDragRef.current = {
-        active: true,
-        pointerId: e.pointerId,
-        startY: e.clientY,
-        startTime: now,
-        lastY: e.clientY,
-        lastTime: now,
-        deltaY: 0,
-        startSize: sheetSize,
-      };
-      // Disable entry animation (forwards fill) & CSS transitions so drag tracks finger 1:1
       sheetEl.style.animation = 'none';
       sheetEl.style.transition = 'none';
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore if pointer capture is unsupported
+      sheetEl.style.maxHeight = 'calc(100dvh - 132px)';
+      sheetEl.style.overflow = 'hidden';
+      sheetEl.style.height = `${startHeight}px`;
+    };
+
+    const moveDrag = (clientY: number) => {
+      if (!active) return;
+      const sheetEl = sheetRef.current;
+      if (!sheetEl) return;
+      deltaY = clientY - startY;
+      recordSample(clientY);
+
+      const maxH = Math.max(320, window.innerHeight - 132);
+      const nextH = Math.max(0, Math.min(maxH, startHeight - deltaY));
+      sheetEl.style.height = `${nextH}px`;
+    };
+
+    const endDrag = () => {
+      if (!active) return;
+      const sheetEl = sheetRef.current;
+      const totalDeltaY = deltaY;
+      const velocityY = computeVelocityY();
+      const prevSize = startSize;
+
+      active = false;
+      mode = null;
+      deltaY = 0;
+      samples = [];
+
+      if (sheetEl) {
+        sheetEl.style.transition = '';
+        sheetEl.style.height = '';
+        sheetEl.style.maxHeight = '';
+        sheetEl.style.overflow = '';
+        sheetEl.style.transform = '';
       }
-    },
-    [sheetSize]
-  );
 
-  const handleSheetPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = sheetDragRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-    const sheetEl = sheetRef.current;
-    if (!sheetEl) return;
-
-    const dy = e.clientY - drag.startY;
-    const now = performance.now();
-    drag.deltaY = dy;
-    drag.lastY = e.clientY;
-    drag.lastTime = now;
-
-    if (dy >= 0) {
-      sheetEl.style.transform = `translateY(${dy}px)`;
-    } else {
-      // Gentle upward pull feedback toward expanding to large
-      const pull = Math.max(-44, dy * 0.35);
-      sheetEl.style.transform = `translateY(${pull}px)`;
-    }
-  }, []);
-
-  const finishSheetDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = sheetDragRef.current;
-    if (!drag.active || drag.pointerId !== e.pointerId) return;
-
-    const sheetEl = sheetRef.current;
-    const now = performance.now();
-    const totalDeltaY = drag.deltaY;
-    const totalDt = Math.max(16, now - drag.startTime);
-    const velocityY = totalDeltaY / totalDt;
-    const startSize = drag.startSize;
-
-    drag.active = false;
-    drag.pointerId = null;
-    drag.deltaY = 0;
-
-    try {
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-        e.currentTarget.releasePointerCapture(e.pointerId);
+      if (Math.abs(totalDeltaY) < 8) {
+        setSheetSize((s) => (s === 'large' ? 'medium' : 'large'));
+        return;
       }
-    } catch {
-      // Ignore release errors
-    }
 
-    if (sheetEl) {
-      sheetEl.style.transition = '';
-      sheetEl.style.transform = '';
-    }
+      setSheetSize(resolveSheetSnapAfterDrag(prevSize, totalDeltaY, velocityY));
+    };
 
-    // Short tap on grabber line toggles medium <-> large
-    if (Math.abs(totalDeltaY) < 8) {
-      setSheetSize((s) => (s === 'large' ? 'medium' : 'large'));
-      return;
-    }
+    const onTouchStart = (e: TouchEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
+      if (e.touches.length !== 1) return;
+      startDrag(e.touches[0].clientY, 'touch');
+    };
 
-    setSheetSize(resolveSheetSnapAfterDrag(startSize, totalDeltaY, velocityY));
-  }, []);
+    const onTouchMove = (e: TouchEvent) => {
+      if (!active || mode !== 'touch') return;
+      if (e.cancelable) e.preventDefault();
+      moveDrag(e.touches[0].clientY);
+    };
+
+    const onTouchEnd = () => {
+      if (mode !== 'touch') return;
+      endDrag();
+    };
+
+    const onMouseMove = (e: MouseEvent) => {
+      if (!active || mode !== 'mouse') return;
+      moveDrag(e.clientY);
+    };
+
+    const onMouseUp = () => {
+      if (mode !== 'mouse') return;
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      endDrag();
+    };
+
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0) return;
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
+      e.preventDefault();
+      startDrag(e.clientY, 'mouse');
+      window.addEventListener('mousemove', onMouseMove);
+      window.addEventListener('mouseup', onMouseUp);
+    };
+
+    handleEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    handleEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    handleEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    handleEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    handleEl.addEventListener('mousedown', onMouseDown);
+
+    return () => {
+      handleEl.removeEventListener('touchstart', onTouchStart);
+      handleEl.removeEventListener('touchmove', onTouchMove);
+      handleEl.removeEventListener('touchend', onTouchEnd);
+      handleEl.removeEventListener('touchcancel', onTouchEnd);
+      handleEl.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [sheetSize, showWelcome, studioStep]);
+
+  // Allow swiping UP from the minimized/collapsed bar to reopen to medium or large
+  useEffect(() => {
+    const pillEl = reopenPillRef.current;
+    if (!pillEl || sheetSize !== 'collapsed') return;
+
+    let active = false;
+    let startY = 0;
+    let startTime = 0;
+    let deltaY = 0;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      active = true;
+      startY = e.touches[0].clientY;
+      startTime = performance.now();
+      deltaY = 0;
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!active) return;
+      const dy = e.touches[0].clientY - startY;
+      deltaY = dy;
+      if (dy < -6) {
+        if (e.cancelable) e.preventDefault();
+        pillEl.style.transform = `translate(-50%, ${Math.max(-90, dy * 0.65)}px)`;
+      }
+    };
+
+    const onTouchEnd = () => {
+      if (!active) return;
+      active = false;
+      const dt = Math.max(16, performance.now() - startTime);
+      const velocityY = deltaY / dt;
+      pillEl.style.transform = '';
+      if (deltaY < -20) {
+        const next = resolveSheetSnapAfterDrag('collapsed', deltaY, velocityY);
+        if (next !== 'collapsed') {
+          setSheetSize(next);
+        }
+      }
+    };
+
+    pillEl.addEventListener('touchstart', onTouchStart, { passive: true });
+    pillEl.addEventListener('touchmove', onTouchMove, { passive: false });
+    pillEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    pillEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      pillEl.removeEventListener('touchstart', onTouchStart);
+      pillEl.removeEventListener('touchmove', onTouchMove);
+      pillEl.removeEventListener('touchend', onTouchEnd);
+      pillEl.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [sheetSize, showWelcome, studioStep]);
 
   const allowedSteps = useMemo(() => getAllowedSteps(isViewerMode), [isViewerMode]);
   const currentStepIndex = Math.max(0, allowedSteps.indexOf(studioStep));
@@ -1230,13 +1329,17 @@ export default function App() {
           </div>
         </div>
 
-        {/* Floating Reopen Pill when Sheet is Collapsed */}
+        {/* Floating Reopen Pill when Sheet is Collapsed (tap OR swipe up to reopen) */}
         {sheetSize === 'collapsed' && (
-          <div className="fixed left-1/2 -translate-x-1/2 bottom-[76px] z-30">
+          <div
+            ref={reopenPillRef}
+            data-testid="mobile-sheet-reopen"
+            className="fixed left-1/2 -translate-x-1/2 bottom-[76px] z-30 sheet-grab-zone transition-transform duration-150"
+          >
             <button
               type="button"
               onClick={() => setSheetSize(studioStep === 'selesai' ? 'large' : 'medium')}
-              className="min-h-[40px] px-4 rounded-full bg-sage-600 text-paper border-2 border-sage-700 text-xs font-extrabold shadow-[0_3px_0_#3e3050] inline-flex items-center gap-1.5 hover:bg-sage-700 active:translate-y-[1px] transition"
+              className="min-h-[42px] px-4 rounded-full bg-sage-600 text-paper border-2 border-sage-700 text-xs font-extrabold shadow-[0_3px_0_#3e3050] inline-flex items-center gap-1.5 hover:bg-sage-700 active:translate-y-[1px] transition"
             >
               <ChevronUp className="w-4 h-4 stroke-[2.5]" />
               <span>Buka {currentStepMeta.shortLabel}</span>
@@ -1251,23 +1354,21 @@ export default function App() {
             data-testid="mobile-editor-sheet"
             data-sheet-size={sheetSize}
             aria-label={`Panel ${currentStepMeta.shortLabel}`}
-            className={`fixed left-0 right-0 bottom-[66px] z-25 rounded-t-[26px] bg-paper border-t-2 border-x-2 border-wheat shadow-[0_-6px_0_rgba(47,39,56,0.06)] flex flex-col transition-all duration-200 ease-out animate-sheet-up will-change-transform ${
+            className={`fixed left-0 right-0 bottom-[66px] z-25 rounded-t-[26px] bg-paper border-t-2 border-x-2 border-wheat shadow-[0_-6px_0_rgba(47,39,56,0.06)] flex flex-col transition-[height,max-height] duration-200 ease-out animate-sheet-up will-change-[height] ${
               sheetSize === 'large' ? 'h-[74vh] max-h-[calc(100dvh-132px)]' : 'h-[48vh] max-h-[52vh]'
             }`}
           >
             {/* Sheet Drag/Resize Handle Bar */}
             <div className="shrink-0 px-3.5 pt-1 pb-2 border-b-2 border-linen flex flex-col gap-1">
               <div
-                onPointerDown={handleSheetPointerDown}
-                onPointerMove={handleSheetPointerMove}
-                onPointerUp={finishSheetDrag}
-                onPointerCancel={finishSheetDrag}
-                className="touch-none select-none cursor-grab active:cursor-grabbing -mx-3.5 px-3.5 pt-1 flex flex-col gap-0.5"
+                ref={sheetHandleRef}
+                data-testid="mobile-sheet-grabber"
+                className="sheet-grab-zone cursor-grab active:cursor-grabbing -mx-3.5 px-3.5 pt-1 flex flex-col gap-0.5"
               >
                 <div
                   role="slider"
                   tabIndex={0}
-                  aria-label="Geser ke bawah untuk mengecilkan panel"
+                  aria-label="Geser ke atas untuk memperbesar atau ke bawah untuk mengecilkan panel"
                   aria-orientation="vertical"
                   aria-valuemin={0}
                   aria-valuemax={2}
@@ -1280,11 +1381,11 @@ export default function App() {
                       setSheetSize((s) => (s === 'large' ? 'medium' : 'large'));
                     }
                   }}
-                  className="flex items-center justify-center py-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-600 rounded-full"
+                  className="flex items-center justify-center py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-sage-600 rounded-full"
                 >
                   <span
                     aria-hidden="true"
-                    className="w-14 h-1.5 rounded-full bg-ink/25 transition-colors"
+                    className="w-16 h-1.5 rounded-full bg-ink/30 transition-colors"
                   />
                 </div>
 
