@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Camera,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -23,7 +22,6 @@ import {
   Share2,
   Type,
   Undo2,
-  Upload,
   X,
 } from 'lucide-react';
 import type {
@@ -1311,43 +1309,7 @@ export default function App() {
           <span>BingkaiCeria</span>
         </button>
 
-        {/* Desktop step nav (owner vs locked viewer) */}
-        {!isViewerMode ? (
-          <nav
-            aria-label="Navigasi langkah editor"
-            className="hidden lg:flex items-center gap-1.5 bg-sand/80 p-1 rounded-xl border-2 border-linen"
-          >
-            {allowedSteps
-              .filter((s) => s !== 'selesai')
-              .map((stepId) => {
-                const meta = STEP_META[stepId];
-                const Icon = meta.icon;
-                const active = studioStep === stepId;
-                return (
-                  <button
-                    key={stepId}
-                    type="button"
-                    onClick={() => goToStep(stepId)}
-                    className={`min-h-[36px] px-3.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-all whitespace-nowrap shrink-0 ${
-                      active
-                        ? 'bg-sage-600 text-paper border-2 border-sage-700 shadow-[0_2px_0_#3e3050]'
-                        : 'text-ink-soft hover:text-ink border-2 border-transparent'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{meta.shortLabel}</span>
-                  </button>
-                );
-              })}
-          </nav>
-        ) : (
-          <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-full bg-sage-50 border-2 border-sage-200 text-xs font-bold text-sage-700">
-            <Lock className="w-3.5 h-3.5" />
-            <span>Mode Pengguna Link · Hanya Ubah Foto</span>
-          </div>
-        )}
-
-        {/* Right Header Actions */}
+        {/* Right Header Actions — single place for global share/download actions */}
         <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
           {/* Mobile Undo / Redo controls (owner & viewer) */}
           <div
@@ -1412,18 +1374,26 @@ export default function App() {
               </span>
               <button
                 type="button"
-                onClick={handleStartNewDesign}
-                className="hidden lg:inline-flex min-h-[40px] px-3.5 rounded-xl border border-wheat bg-cream-bg text-ink text-xs font-bold items-center gap-1.5 hover:bg-sand transition whitespace-nowrap"
+                onClick={() => setShareOpen(true)}
+                className="hidden lg:inline-flex min-h-[42px] px-4 rounded-xl border-2 border-leaf-200 bg-leaf-50 text-leaf-700 text-sm font-extrabold items-center gap-1.5 hover:bg-leaf-200/40 active:translate-y-[1px] transition whitespace-nowrap shrink-0 shadow-[0_2px_0_rgba(57,100,76,0.14)]"
               >
-                <Plus className="w-3.5 h-3.5 text-sage-700" />
+                <Share2 className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Bagikan</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleStartNewDesign}
+                className="hidden lg:inline-flex min-h-[42px] px-3.5 rounded-xl border-2 border-wheat bg-cream-bg text-ink text-xs font-extrabold items-center gap-1.5 hover:bg-sand transition whitespace-nowrap shrink-0 shadow-[0_2px_0_rgba(47,39,56,0.08)]"
+              >
+                <Plus className="w-3.5 h-3.5 text-sage-700 stroke-[2.5]" />
                 <span>Buat Bingkai Sendiri</span>
               </button>
               <button
                 type="button"
                 onClick={handleOpenDownloadModal}
-                className="hidden lg:inline-flex min-h-[40px] px-4 rounded-xl bg-sage-600 text-paper text-xs font-bold items-center gap-1.5 hover:bg-sage-700 transition whitespace-nowrap"
+                className="hidden lg:inline-flex min-h-[42px] px-5 rounded-xl bg-sage-600 text-paper border-2 border-sage-700 text-sm font-extrabold items-center gap-1.5 hover:bg-sage-700 active:translate-y-[1px] transition whitespace-nowrap shrink-0 shadow-[0_3px_0_#3e3050]"
               >
-                <Download className="w-4 h-4" />
+                <Download className="w-4 h-4 stroke-[2.5]" />
                 <span>Unduh Gambar</span>
               </button>
             </>
@@ -1730,7 +1700,7 @@ export default function App() {
                   <ChevronLeft className="w-4 h-4 stroke-[2.5]" />
                   Kembali
                 </button>
-                {currentStepIndex < allowedSteps.length - 1 ? (
+                {currentStepIndex < allowedSteps.length - 1 && (
                   <button
                     type="button"
                     onClick={() => goToStep(allowedSteps[currentStepIndex + 1])}
@@ -1738,15 +1708,6 @@ export default function App() {
                   >
                     <span>Lanjut: {STEP_META[allowedSteps[currentStepIndex + 1]].shortLabel}</span>
                     <ChevronRight className="w-4 h-4 stroke-[2.5]" />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleStartNewDesign}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-apricot-500 text-paper border-2 border-apricot-700 text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-apricot-600 shadow-[0_2px_0_#6c451f] transition"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" />
-                    Buat Baru
                   </button>
                 )}
               </div>
@@ -1819,15 +1780,9 @@ export default function App() {
         <div className="flex items-center justify-between gap-3 bg-paper rounded-2xl border-2 border-linen px-4 py-2.5 shadow-[0_3px_0_rgba(47,39,56,0.07)]">
           <div className="flex items-center gap-3 flex-1">
             {isViewerMode ? (
-              <div className="flex items-center gap-2">
-                <span className="font-display text-sm font-extrabold text-ink">
-                  {project.title}
-                </span>
-                <span className="text-[11px] font-bold text-sage-700 bg-sage-50 border-2 border-sage-200 px-2.5 py-0.5 rounded-full inline-flex items-center gap-1">
-                  <Lock className="w-3 h-3" />
-                  Teks &amp; stiker dikunci
-                </span>
-              </div>
+              <span className="font-display text-sm font-extrabold text-ink truncate">
+                {project.title}
+              </span>
             ) : (
               <>
                 <label htmlFor="project-title" className="sr-only">
@@ -1885,30 +1840,6 @@ export default function App() {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => photoInputRef.current?.click()}
-              className="min-h-[40px] px-3.5 rounded-xl border-2 border-wheat bg-cream-bg text-ink text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-sand transition-colors whitespace-nowrap shrink-0 shadow-[0_2px_0_rgba(47,39,56,0.08)]"
-            >
-              <Upload className="w-3.5 h-3.5 text-sage-600 stroke-[2.5] shrink-0" />
-              <span>Upload Foto</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCameraOpen(true)}
-              className="min-h-[40px] px-3.5 rounded-xl border-2 border-apricot-200 bg-apricot-50 text-apricot-700 text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-apricot-100 transition-colors whitespace-nowrap shrink-0 shadow-[0_2px_0_rgba(135,87,40,0.14)]"
-            >
-              <Camera className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-              <span>Kamera</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShareOpen(true)}
-              className="min-h-[40px] px-3.5 rounded-xl border-2 border-leaf-200 bg-leaf-50 text-leaf-700 text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-leaf-200/40 transition-colors whitespace-nowrap shrink-0 shadow-[0_2px_0_rgba(57,100,76,0.14)]"
-            >
-              <Share2 className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-              <span>Bagikan</span>
-            </button>
             {!isViewerMode && (
               <button
                 type="button"
@@ -1949,6 +1880,7 @@ export default function App() {
               onRequestUpload={() => photoInputRef.current?.click()}
               readOnlyElements={isViewerMode}
               hideRatioControls
+              hideQuickToolbar
             />
           </div>
 
