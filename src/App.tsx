@@ -18,9 +18,11 @@ import {
   Minimize2,
   Palette,
   Plus,
+  Redo2,
   RotateCcw,
   Share2,
   Type,
+  Undo2,
   Upload,
   X,
 } from 'lucide-react';
@@ -59,6 +61,16 @@ import {
   resolveSheetSnapAfterDrag,
   type StudioStepId,
 } from './utils/flowRules';
+import {
+  canRedo,
+  canUndo,
+  createHistory,
+  type HistoryState,
+  pushHistory,
+  redoHistory,
+  shouldCoalesceHistory,
+  undoHistory,
+} from './utils/history';
 import { testConnection } from './firebase';
 import {
   fetchSharedTemplateById,
@@ -286,9 +298,12 @@ export default function App() {
     []
   );
 
-  const [project, setProject] = useState<TwibbonProject>(() =>
-    createDefaultProject('lebaran-ceria')
+  const [history, setHistory] = useState<HistoryState<TwibbonProject>>(() =>
+    createHistory(createDefaultProject('lebaran-ceria'))
   );
+  const project = history.present;
+  const undoAvailable = canUndo(history);
+  const redoAvailable = canRedo(history);
   const [showWelcome, setShowWelcome] = useState(!initialShareId);
   const [isViewerMode, setIsViewerMode] = useState(Boolean(initialShareId));
   const [loadingSharedLink, setLoadingSharedLink] = useState(Boolean(initialShareId));
@@ -312,6 +327,10 @@ export default function App() {
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const suppressDirtyRef = useRef(false);
+  const lastHistoryMetaRef = useRef<{ key: string | null; time: number }>({
+    key: null,
+    time: 0,
+  });
   const sheetScrollRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLElement | null>(null);
   const sheetHandleRef = useRef<HTMLDivElement | null>(null);
@@ -578,10 +597,13 @@ export default function App() {
           clearFrameCache();
           suppressDirtyRef.current = true;
           const syncedMode = resolvePhotoModeForFrame(loaded.project.customFrame.mode);
-          setProject({
-            ...loaded.project,
-            photoMode: syncedMode,
-          });
+          lastHistoryMetaRef.current = { key: null, time: 0 };
+          setHistory(
+            createHistory({
+              ...loaded.project,
+              photoMode: syncedMode,
+            })
+          );
           setCurrentShareId(loaded.shareId);
           setIsDirtySinceShare(false);
           setSelectedStickerUid(null);
@@ -625,17 +647,95 @@ export default function App() {
     sheetScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   }, [studioStep, designSubTab]);
 
-  const mutateProject = useCallback(
-    (updater: (prev: TwibbonProject) => TwibbonProject) => {
-      setProject(updater);
-      if (suppressDirtyRef.current) {
-        suppressDirtyRef.current = false;
-      } else {
-        setIsDirtySinceShare(true);
+  const commitProject = useCallback(
+    (
+      updater: (prev: TwibbonProject) => TwibbonProject,
+      options?: { markDirty?: boolean; coalesceKey?: string }
+    ) => {
+      const now = Date.now();
+      const coalesce = shouldCoalesceHistory(
+        lastHistoryMetaRef.current.key,
+        lastHistoryMetaRef.current.time,
+        options?.coalesceKey,
+        now
+      );
+      lastHistoryMetaRef.current = {
+        key: options?.coalesceKey ?? null,
+        time: now,
+      };
+      setHistory((prev) => pushHistory(prev, updater(prev.present), { coalesce }));
+      if (options?.markDirty) {
+        if (suppressDirtyRef.current) {
+          suppressDirtyRef.current = false;
+        } else {
+          setIsDirtySinceShare(true);
+        }
       }
     },
     []
   );
+
+  const mutateProject = useCallback(
+    (updater: (prev: TwibbonProject) => TwibbonProject, coalesceKey?: string) => {
+      commitProject(updater, { markDirty: true, coalesceKey });
+    },
+    [commitProject]
+  );
+
+  const handleUndo = useCallback(() => {
+    if (!canUndo(history)) return;
+    lastHistoryMetaRef.current = { key: null, time: 0 };
+    const nextHistory = undoHistory(history);
+    setHistory(nextHistory);
+    setSelectedStickerUid((curr) =>
+      curr && nextHistory.present.stickers.some((s) => s.uid === curr) ? curr : null
+    );
+    if (!isViewerMode) {
+      setIsDirtySinceShare(true);
+    }
+  }, [history, isViewerMode]);
+
+  const handleRedo = useCallback(() => {
+    if (!canRedo(history)) return;
+    lastHistoryMetaRef.current = { key: null, time: 0 };
+    const nextHistory = redoHistory(history);
+    setHistory(nextHistory);
+    setSelectedStickerUid((curr) =>
+      curr && nextHistory.present.stickers.some((s) => s.uid === curr) ? curr : null
+    );
+    if (!isViewerMode) {
+      setIsDirtySinceShare(true);
+    }
+  }, [history, isViewerMode]);
+
+  // Desktop keyboard shortcuts: Ctrl/Cmd+Z (Undo), Ctrl/Cmd+Shift+Z or Ctrl+Y (Redo)
+  useEffect(() => {
+    if (showWelcome || loadingSharedLink || cameraOpen || shareOpen || exportOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((key === 'z' && e.shiftKey) || (key === 'y' && !e.shiftKey)) {
+        e.preventDefault();
+        handleRedo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showWelcome, loadingSharedLink, cameraOpen, shareOpen, exportOpen, handleUndo, handleRedo]);
 
   useEffect(() => {
     return () => {
@@ -658,10 +758,13 @@ export default function App() {
   const handleStartNewDesign = () => {
     const fresh = createDefaultProject('lebaran-ceria');
     clearFrameCache();
-    setProject({
-      ...fresh,
-      photoMode: 'shape',
-    });
+    lastHistoryMetaRef.current = { key: null, time: 0 };
+    setHistory(
+      createHistory({
+        ...fresh,
+        photoMode: 'shape',
+      })
+    );
     setCurrentShareId(null);
     setIsDirtySinceShare(false);
     setIsViewerMode(false);
@@ -779,7 +882,7 @@ export default function App() {
         preserveTransparency: file.type === 'image/png',
         quality: 0.88,
       });
-      setProject((prev) => ({
+      commitProject((prev) => ({
         ...prev,
         photoUrl: dataUrl,
         photoMode: resolvePhotoModeForFrame(prev.customFrame.mode),
@@ -817,7 +920,7 @@ export default function App() {
   };
 
   const handleCameraCapture = (dataUrl: string) => {
-    setProject((prev) => ({
+    commitProject((prev) => ({
       ...prev,
       photoUrl: dataUrl,
       photoMode: resolvePhotoModeForFrame(prev.customFrame.mode),
@@ -826,19 +929,28 @@ export default function App() {
     showToast('Foto dari kamera siap diatur!');
   };
 
-  const handleUpdatePhotoTransform = useCallback((transform: PhotoTransform) => {
-    setProject((prev) => ({ ...prev, photoTransform: transform }));
-  }, []);
+  const handleUpdatePhotoTransform = useCallback(
+    (transform: PhotoTransform) => {
+      commitProject((prev) => ({ ...prev, photoTransform: transform }), {
+        markDirty: false,
+        coalesceKey: 'photo-transform',
+      });
+    },
+    [commitProject]
+  );
 
   const handleUpdateTextSlot = useCallback(
     (id: 'primary' | 'secondary', patch: Partial<TextSlot>) => {
       if (isViewerMode) return;
-      mutateProject((prev) => ({
-        ...prev,
-        textSlots: prev.textSlots.map((slot) =>
-          slot.id === id ? { ...slot, ...patch } : slot
-        ) as [TextSlot, TextSlot],
-      }));
+      mutateProject(
+        (prev) => ({
+          ...prev,
+          textSlots: prev.textSlots.map((slot) =>
+            slot.id === id ? { ...slot, ...patch } : slot
+          ) as [TextSlot, TextSlot],
+        }),
+        `text-slot-${id}`
+      );
     },
     [isViewerMode, mutateProject]
   );
@@ -846,12 +958,15 @@ export default function App() {
   const handleUpdateTextPos = useCallback(
     (id: 'primary' | 'secondary', x: number, y: number) => {
       if (isViewerMode) return;
-      mutateProject((prev) => ({
-        ...prev,
-        textSlots: prev.textSlots.map((slot) =>
-          slot.id === id ? { ...slot, x, y } : slot
-        ) as [TextSlot, TextSlot],
-      }));
+      mutateProject(
+        (prev) => ({
+          ...prev,
+          textSlots: prev.textSlots.map((slot) =>
+            slot.id === id ? { ...slot, x, y } : slot
+          ) as [TextSlot, TextSlot],
+        }),
+        `text-pos-${id}`
+      );
     },
     [isViewerMode, mutateProject]
   );
@@ -877,10 +992,13 @@ export default function App() {
   const handleUpdateSticker = useCallback(
     (uid: string, patch: Partial<StickerItem>) => {
       if (isViewerMode) return;
-      mutateProject((prev) => ({
-        ...prev,
-        stickers: prev.stickers.map((s) => (s.uid === uid ? { ...s, ...patch } : s)),
-      }));
+      mutateProject(
+        (prev) => ({
+          ...prev,
+          stickers: prev.stickers.map((s) => (s.uid === uid ? { ...s, ...patch } : s)),
+        }),
+        `sticker-${uid}`
+      );
     },
     [isViewerMode, mutateProject]
   );
@@ -900,14 +1018,17 @@ export default function App() {
   const handleUpdateCustomFrame = useCallback(
     (patch: Partial<CustomFrameConfig>) => {
       if (isViewerMode) return;
-      mutateProject((prev) => {
-        const nextMode = patch.mode ?? prev.customFrame.mode;
-        return {
-          ...prev,
-          photoMode: patch.mode ? resolvePhotoModeForFrame(nextMode) : prev.photoMode,
-          customFrame: { ...prev.customFrame, ...patch },
-        };
-      });
+      mutateProject(
+        (prev) => {
+          const nextMode = patch.mode ?? prev.customFrame.mode;
+          return {
+            ...prev,
+            photoMode: patch.mode ? resolvePhotoModeForFrame(nextMode) : prev.photoMode,
+            customFrame: { ...prev.customFrame, ...patch },
+          };
+        },
+        'custom-frame'
+      );
     },
     [isViewerMode, mutateProject]
   );
@@ -1061,7 +1182,7 @@ export default function App() {
     onRequestUploadPhoto: () => photoInputRef.current?.click(),
     onOpenCamera: () => setCameraOpen(true),
     onRemovePhoto: () =>
-      setProject((prev) => ({
+      commitProject((prev) => ({
         ...prev,
         photoUrl: null,
         photoTransform: { x: 0, y: 0, scale: 1, rotation: 0 },
@@ -1070,10 +1191,10 @@ export default function App() {
       if (!isViewerMode) mutateProject((prev) => ({ ...prev, photoShape }));
     },
     onChangePhotoFilter: (photoFilter: PhotoFilter) =>
-      setProject((prev) => ({ ...prev, photoFilter })),
+      commitProject((prev) => ({ ...prev, photoFilter })),
     onUpdatePhotoTransform: handleUpdatePhotoTransform,
     onResetPhotoTransform: () =>
-      setProject((prev) => ({
+      commitProject((prev) => ({
         ...prev,
         photoTransform: { x: 0, y: 0, scale: 1, rotation: 0 },
       })),
@@ -1184,7 +1305,7 @@ export default function App() {
         <button
           type="button"
           onClick={handleBackToWelcome}
-          className="font-display text-lg lg:text-2xl font-extrabold tracking-tight text-sage-700 whitespace-nowrap shrink-0 flex items-center gap-2 hover:text-sage-600 transition-colors"
+          className="font-display text-base sm:text-lg lg:text-2xl font-extrabold tracking-tight text-sage-700 whitespace-nowrap shrink-0 flex items-center gap-1.5 lg:gap-2 hover:text-sage-600 transition-colors"
         >
           <Frame className="w-5 h-5 text-apricot-500 stroke-[2.5] shrink-0" />
           <span>BingkaiCeria</span>
@@ -1227,7 +1348,35 @@ export default function App() {
         )}
 
         {/* Right Header Actions */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+          {/* Mobile Undo / Redo controls (owner & viewer) */}
+          <div
+            role="group"
+            aria-label="Urungkan dan ulangi perubahan"
+            className="lg:hidden inline-flex items-center gap-0.5 p-0.5 rounded-xl border-2 border-wheat bg-cream-bg shadow-[0_2px_0_rgba(47,39,56,0.08)]"
+          >
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={!undoAvailable}
+              aria-label="Urungkan (Undo)"
+              title="Urungkan (Undo)"
+              className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-ink hover:bg-sand active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent transition"
+            >
+              <Undo2 className="w-4 h-4 stroke-[2.4]" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={!redoAvailable}
+              aria-label="Ulangi (Redo)"
+              title="Ulangi (Redo)"
+              className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-ink hover:bg-sand active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent transition"
+            >
+              <Redo2 className="w-4 h-4 stroke-[2.4]" />
+            </button>
+          </div>
+
           {!isViewerMode ? (
             <>
               <button
@@ -1249,7 +1398,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleBackToWelcome}
-                className="lg:hidden min-h-[34px] px-2.5 rounded-xl border-2 border-wheat bg-sand/70 text-ink text-xs font-extrabold inline-flex items-center gap-1 hover:bg-sand transition whitespace-nowrap"
+                className="lg:hidden min-h-[36px] px-2.5 rounded-xl border-2 border-wheat bg-sand/70 text-ink text-xs font-extrabold inline-flex items-center gap-1 hover:bg-sand transition whitespace-nowrap"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-sage-700 stroke-[2.5]" />
                 <span>Baru</span>
@@ -1257,9 +1406,9 @@ export default function App() {
             </>
           ) : (
             <>
-              <span className="lg:hidden text-[11px] font-bold text-sage-700 bg-sage-50 border border-sage-200 px-2.5 py-1 rounded-full inline-flex items-center gap-1">
+              <span className="lg:hidden text-[11px] font-bold text-sage-700 bg-sage-50 border border-sage-200 px-2 py-1 rounded-full inline-flex items-center gap-1 whitespace-nowrap">
                 <Lock className="w-3 h-3" />
-                Mode Foto
+                Foto
               </span>
               <button
                 type="button"
@@ -1291,70 +1440,91 @@ export default function App() {
           </div>
         )}
 
-        {/* Live Canvas Viewport behind/above sheet */}
+        {/* Full proportional Live Canvas Viewport — steady behind the overlapping sheet */}
         <div
-          className={`flex-1 min-h-0 px-3 pt-2.5 flex items-start justify-center overflow-hidden transition-all duration-200 ${
-            sheetSize === 'collapsed'
-              ? 'pb-28'
-              : sheetSize === 'medium'
-              ? 'pb-[50vh]'
-              : 'pb-[72vh]'
-          }`}
+          data-testid="mobile-canvas-viewport"
+          className="flex-1 min-h-0 px-3 pt-4 pb-[90px] flex items-start justify-center overflow-hidden"
         >
-          <div className="w-full max-w-[360px] max-h-full rounded-3xl bg-paper border border-linen p-2 shadow-xs flex flex-col items-center justify-center">
-            <CanvasStage
-              project={project}
-              selectedStickerUid={isViewerMode ? null : selectedStickerUid}
-              selectedTextId={isViewerMode ? null : selectedTextId}
-              onSelectSticker={isViewerMode ? () => {} : setSelectedStickerUid}
-              onSelectText={isViewerMode ? () => {} : setSelectedTextId}
-              onUpdatePhotoTransform={handleUpdatePhotoTransform}
-              onUpdateSticker={handleUpdateSticker}
-              onDeleteSticker={handleDeleteSticker}
-              onUpdateTextPos={handleUpdateTextPos}
-              onChangeRatio={handleChangeRatio}
-              onResetPhoto={() => {
-                setProject((prev) => ({
-                  ...prev,
-                  photoTransform: { x: 0, y: 0, scale: 1, rotation: 0 },
-                }));
-                showToast('Posisi foto dikembalikan ke tengah.');
-              }}
-              onRequestUpload={() => photoInputRef.current?.click()}
-              readOnlyElements={isViewerMode}
-              hideRatioControls
-              hideQuickToolbar={sheetSize !== 'collapsed'}
-              compactMobile
-            />
-          </div>
+          <CanvasStage
+            project={project}
+            selectedStickerUid={isViewerMode ? null : selectedStickerUid}
+            selectedTextId={isViewerMode ? null : selectedTextId}
+            onSelectSticker={isViewerMode ? () => {} : setSelectedStickerUid}
+            onSelectText={isViewerMode ? () => {} : setSelectedTextId}
+            onUpdatePhotoTransform={handleUpdatePhotoTransform}
+            onUpdateSticker={handleUpdateSticker}
+            onDeleteSticker={handleDeleteSticker}
+            onUpdateTextPos={handleUpdateTextPos}
+            onChangeRatio={handleChangeRatio}
+            onResetPhoto={() => {
+              commitProject((prev) => ({
+                ...prev,
+                photoTransform: { x: 0, y: 0, scale: 1, rotation: 0 },
+              }));
+              showToast('Posisi foto dikembalikan ke tengah.');
+            }}
+            onRequestUpload={() => photoInputRef.current?.click()}
+            readOnlyElements={isViewerMode}
+            hideRatioControls
+            hideQuickToolbar
+          />
         </div>
 
-        {/* Floating Reopen Pill when Sheet is Collapsed (tap OR swipe up to reopen) */}
+        {/* Floating Quick Action + Reopen Pill when Sheet is Collapsed (never shifts canvas) */}
         {sheetSize === 'collapsed' && (
-          <div
-            ref={reopenPillRef}
-            data-testid="mobile-sheet-reopen"
-            className="fixed left-1/2 -translate-x-1/2 bottom-[76px] z-30 sheet-grab-zone transition-transform duration-150"
-          >
-            <button
-              type="button"
-              onClick={() => setSheetSize(studioStep === 'selesai' ? 'large' : 'medium')}
-              className="min-h-[42px] px-4 rounded-full bg-sage-600 text-paper border-2 border-sage-700 text-xs font-extrabold shadow-[0_3px_0_#3e3050] inline-flex items-center gap-1.5 hover:bg-sage-700 active:translate-y-[1px] transition"
+          <>
+            <div className="fixed left-1/2 -translate-x-1/2 bottom-[126px] z-20 flex items-center gap-2">
+              {project.photoUrl ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    commitProject((prev) => ({
+                      ...prev,
+                      photoTransform: { x: 0, y: 0, scale: 1, rotation: 0 },
+                    }));
+                    showToast('Posisi foto dikembalikan ke tengah.');
+                  }}
+                  className="min-h-[36px] px-3.5 rounded-full bg-paper/95 backdrop-blur-md border-2 border-wheat text-ink text-xs font-extrabold shadow-[0_2px_0_rgba(47,39,56,0.12)] inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>Reset Posisi</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  className="min-h-[36px] px-3.5 rounded-full bg-paper/95 backdrop-blur-md border-2 border-sage-200 text-sage-700 text-xs font-extrabold shadow-[0_2px_0_rgba(80,63,100,0.14)] inline-flex items-center gap-1.5 whitespace-nowrap"
+                >
+                  <ImageIcon className="w-3.5 h-3.5 stroke-[2.5]" />
+                  <span>Pilih Foto</span>
+                </button>
+              )}
+            </div>
+            <div
+              ref={reopenPillRef}
+              data-testid="mobile-sheet-reopen"
+              className="fixed left-1/2 -translate-x-1/2 bottom-[76px] z-30 sheet-grab-zone transition-transform duration-150"
             >
-              <ChevronUp className="w-4 h-4 stroke-[2.5]" />
-              <span>Buka {currentStepMeta.shortLabel}</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setSheetSize(studioStep === 'selesai' ? 'large' : 'medium')}
+                className="min-h-[42px] px-4 rounded-full bg-sage-600 text-paper border-2 border-sage-700 text-xs font-extrabold shadow-[0_3px_0_#3e3050] inline-flex items-center gap-1.5 hover:bg-sage-700 active:translate-y-[1px] transition"
+              >
+                <ChevronUp className="w-4 h-4 stroke-[2.5]" />
+                <span>Buka {currentStepMeta.shortLabel}</span>
+              </button>
+            </div>
+          </>
         )}
 
-        {/* Partial / Medium-to-Large Sheet anchored above Bottom Step Bar */}
+        {/* Overlapping Medium-to-Large Sheet anchored above Bottom Step Bar */}
         {sheetSize !== 'collapsed' && (
           <section
             ref={sheetRef}
             data-testid="mobile-editor-sheet"
             data-sheet-size={sheetSize}
             aria-label={`Panel ${currentStepMeta.shortLabel}`}
-            className={`fixed left-0 right-0 bottom-[66px] z-25 rounded-t-[26px] bg-paper border-t-2 border-x-2 border-wheat shadow-[0_-6px_0_rgba(47,39,56,0.06)] flex flex-col transition-[height,max-height] duration-200 ease-out animate-sheet-up will-change-[height] ${
+            className={`fixed left-0 right-0 bottom-[66px] z-25 rounded-t-[26px] bg-paper border-t-2 border-x-2 border-wheat shadow-[0_-12px_32px_rgba(47,39,56,0.18)] flex flex-col transition-[height,max-height] duration-200 ease-out animate-sheet-up will-change-[height] ${
               sheetSize === 'large' ? 'h-[74vh] max-h-[calc(100dvh-132px)]' : 'h-[48vh] max-h-[52vh]'
             }`}
           >
@@ -1485,7 +1655,7 @@ export default function App() {
                     maxLength={48}
                     value={project.title}
                     onChange={(e) =>
-                      mutateProject((prev) => ({ ...prev, title: e.target.value }))
+                      mutateProject((prev) => ({ ...prev, title: e.target.value }), 'title')
                     }
                     placeholder="Contoh: Pesta Ceria Ramadhan"
                     className="w-full min-h-[40px] px-3 rounded-xl bg-cream-bg border border-wheat text-sm font-bold text-ink focus:outline-none focus:bg-paper focus:border-sage-500"
@@ -1669,7 +1839,7 @@ export default function App() {
                   maxLength={48}
                   value={project.title}
                   onChange={(e) =>
-                    mutateProject((prev) => ({ ...prev, title: e.target.value }))
+                    mutateProject((prev) => ({ ...prev, title: e.target.value }), 'title')
                   }
                   placeholder="Nama kegiatan / desain..."
                   className="w-full max-w-xs min-h-[38px] px-3.5 rounded-xl bg-cream-bg border-2 border-wheat text-sm font-extrabold text-ink focus:outline-none focus:bg-paper focus:border-sage-600"
@@ -1685,6 +1855,36 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Desktop Undo / Redo controls */}
+            <div
+              role="group"
+              aria-label="Urungkan dan ulangi perubahan"
+              className="inline-flex items-center gap-0.5 p-0.5 rounded-xl border-2 border-wheat bg-cream-bg shadow-[0_2px_0_rgba(47,39,56,0.08)]"
+            >
+              <button
+                type="button"
+                onClick={handleUndo}
+                disabled={!undoAvailable}
+                aria-label="Urungkan (Undo)"
+                title="Urungkan (Ctrl+Z)"
+                className="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-extrabold text-ink hover:bg-sand active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent transition whitespace-nowrap"
+              >
+                <Undo2 className="w-3.5 h-3.5 stroke-[2.4]" />
+                <span>Undo</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRedo}
+                disabled={!redoAvailable}
+                aria-label="Ulangi (Redo)"
+                title="Ulangi (Ctrl+Shift+Z)"
+                className="min-h-[34px] px-2.5 rounded-lg inline-flex items-center gap-1 text-xs font-extrabold text-ink hover:bg-sand active:scale-95 disabled:opacity-35 disabled:cursor-not-allowed disabled:hover:bg-transparent transition whitespace-nowrap"
+              >
+                <Redo2 className="w-3.5 h-3.5 stroke-[2.4]" />
+                <span>Redo</span>
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={() => photoInputRef.current?.click()}
@@ -1740,7 +1940,7 @@ export default function App() {
               onUpdateTextPos={handleUpdateTextPos}
               onChangeRatio={handleChangeRatio}
               onResetPhoto={() => {
-                setProject((prev) => ({
+                commitProject((prev) => ({
                   ...prev,
                   photoTransform: { x: 0, y: 0, scale: 1, rotation: 0 },
                 }));

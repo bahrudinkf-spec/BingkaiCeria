@@ -386,18 +386,18 @@ export const CanvasStage: React.FC<CanvasStageProps> = ({
       <div className="relative flex items-center justify-center w-full">
         <div
           style={ratioStyle}
-          className={`relative rounded-2xl overflow-hidden shadow-[0_6px_0_rgba(47,39,56,0.12)] ring-2 ring-wheat checker-bg transition-all duration-200 ${
+          className={`relative rounded-2xl overflow-hidden shadow-[0_8px_0_rgba(47,39,56,0.13)] ring-2 ring-wheat checker-bg transition-[max-width] duration-200 ${
             compactMobile
               ? project.aspectRatio === '9:16'
-                ? 'max-h-[33vh]'
+                ? 'w-full max-w-[min(330px,calc(100vw-32px),calc((100dvh-204px)*0.5625))]'
                 : project.aspectRatio === '1:1'
-                ? 'max-h-[31vh] w-full max-w-[290px]'
-                : 'max-h-[33vh]'
+                ? 'w-full max-w-[min(360px,calc(100vw-32px),calc(100dvh-204px))]'
+                : 'w-full max-w-[min(360px,calc(100vw-32px),calc((100dvh-204px)*0.75))]'
               : project.aspectRatio === '9:16'
-              ? 'max-h-[46vh] lg:max-h-[68vh]'
+              ? 'w-full max-w-[min(330px,calc(100vw-32px),calc((100dvh-204px)*0.5625))] lg:max-w-[min(420px,calc(68vh*0.5625))]'
               : project.aspectRatio === '1:1'
-              ? 'max-h-[42vh] lg:max-h-[66vh] w-full max-w-[440px] lg:max-w-[540px]'
-              : 'max-h-[46vh] lg:max-h-[68vh]'
+              ? 'w-full max-w-[min(360px,calc(100vw-32px),calc(100dvh-204px))] lg:max-w-[min(520px,66vh)]'
+              : 'w-full max-w-[min(360px,calc(100vw-32px),calc((100dvh-204px)*0.75))] lg:max-w-[min(520px,calc(68vh*0.75))]'
           }`}
         >
           <canvas
